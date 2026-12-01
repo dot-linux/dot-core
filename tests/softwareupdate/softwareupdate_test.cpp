@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -24,9 +25,6 @@
 using namespace dot::base;
 using namespace std::chrono_literals;
 
-static const char kPackageKit[] = "org.freedesktop.PackageKit";
-static const char kPackageKitPath[] = "/org/freedesktop/PackageKit";
-
 namespace {
 
 struct Notice {
@@ -36,27 +34,15 @@ struct Notice {
     std::vector<std::string> actions;
 };
 
-using PackageEntry = std::tuple<uint32_t, std::string, std::string>;
-
-// PackageKit, the notification server and the session, on a connection of
-// their own, so every call crosses the bus. PackageKit is on the system bus,
-// which the session bus stands in for.
+// The notification server and the session, on a connection of their own, so
+// every call crosses the bus. dot-update is a fake program (fake-dot-update)
+// that logs its arguments.
 class Fakes
 {
 public:
     Fakes()
         : m_bus(dbus::Connection::open(dbus::Connection::Bus::Session))
     {
-        m_daemon = std::make_unique<dbus::Object>(m_bus.get(), kPackageKitPath, kPackageKit);
-        m_daemon->addMethod("CreateTransaction", [this] { return createTransaction(); });
-        m_daemon->addMethod("GetTransactionList", [this] {
-            std::vector<dbus::ObjectPath> paths;
-            if (!m_held.empty())
-                paths.push_back({m_held});
-            return paths;
-        });
-        EXPECT_TRUE(m_daemon->publish());
-
         m_notifications = std::make_unique<dbus::Object>(m_bus.get(), "/org/freedesktop/Notifications",
                                                          "org.freedesktop.Notifications");
         m_notifications->addMethod("Notify", "susssasa{sv}i", "u", [this](dbus::MethodCall &call) {
@@ -78,91 +64,22 @@ public:
         EXPECT_TRUE(m_notifications->publish());
 
         m_session = std::make_unique<dbus::Object>(m_bus.get(), "/Session", "org.dot.Session");
-        m_session->addMethod("reboot", [this] { calls.push_back("reboot"); });
+        m_session->addMethod("reboot", [this] { reboots++; });
         EXPECT_TRUE(m_session->publish());
 
         EXPECT_TRUE(m_bus->requestName("org.freedesktop.Notifications"));
         EXPECT_TRUE(m_bus->requestName("org.dot.Session"));
     }
 
-    bool registerPackageKit() { return m_bus->requestName(kPackageKit); }
-
     void click(uint32_t id) { m_notifications->emitSignal("ActionInvoked", id, std::string("default")); }
 
-    // The update held by holdUpdate.
-    void finishUpdate()
-    {
-        const std::string path = std::exchange(m_held, std::string());
-        updates.clear();
-        m_objects[path]->emitSignal("Finished", uint32_t(1), uint32_t(10));
-    }
-
-    std::vector<PackageEntry> updates = {
-        {5, "tzdata;2026f-0+deb13u1;all;debian-stable-updates", "time zone and daylight-saving time data"},
-        {8, "openssl;3.5.4-1~deb13u2;amd64;debian-security", "Secure Sockets Layer toolkit"},
-    };
-    bool failRefresh = false;
-    // Leaves an update running until finishUpdate() or Cancel.
-    bool holdUpdate = false;
-
-    // PackageKit's methods and the session's reboot, in order.
-    std::vector<std::string> calls;
+    int reboots = 0;
     std::vector<Notice> notices;
 
 private:
-    dbus::ObjectPath createTransaction()
-    {
-        const std::string path = "/" + std::to_string(++m_transactions) + "_test";
-        auto object = std::make_unique<dbus::Object>(m_bus.get(), path, "org.freedesktop.PackageKit.Transaction");
-        dbus::Object *transaction = object.get();
-        object->addProperty("Role", [] { return uint32_t(22); });
-        object->addProperty("TransactionFlags", [] { return uint64_t(1) << 1; });
-        object->addProperty("Status", [] { return uint32_t(8); });
-        object->addProperty("Percentage", [] { return uint32_t(30); });
-        object->addProperty("AllowCancel", [] { return true; });
-        object->addSignal("Packages", "a(uss)");
-        object->addSignal("ErrorCode", "us");
-        object->addSignal("Finished", "uu");
-        object->addMethod("SetHints", [](const std::vector<std::string> &) {});
-        object->addMethod("Cancel", [this, transaction, path] {
-            calls.push_back("Cancel");
-            if (path == m_held) {
-                m_held.clear();
-                transaction->emitSignal("Finished", uint32_t(3), uint32_t(10));
-            }
-        });
-        object->addMethod("RefreshCache", [this, transaction](bool) {
-            calls.push_back("RefreshCache");
-            if (failRefresh)
-                transaction->emitSignal("ErrorCode", uint32_t(2), std::string("No network connection"));
-            transaction->emitSignal("Finished", uint32_t(failRefresh ? 2 : 1), uint32_t(10));
-        });
-        object->addMethod("GetUpdates", [this, transaction](uint64_t) {
-            calls.push_back("GetUpdates");
-            transaction->emitSignal("Packages", updates);
-            transaction->emitSignal("Finished", uint32_t(1), uint32_t(10));
-        });
-        object->addMethod("UpdatePackages", [this, path](uint64_t, const std::vector<std::string> &) {
-            calls.push_back("UpdatePackages");
-            m_held = path;
-            heldObject()->emitPropertiesChanged({"Status", "Percentage", "AllowCancel"});
-            if (!holdUpdate)
-                finishUpdate();
-        });
-        EXPECT_TRUE(object->publish());
-        m_objects[path] = std::move(object);
-        return {path};
-    }
-
-    dbus::Object *heldObject() { return m_objects[m_held].get(); }
-
     std::unique_ptr<dbus::Connection> m_bus;
-    std::unique_ptr<dbus::Object> m_daemon;
     std::unique_ptr<dbus::Object> m_notifications;
     std::unique_ptr<dbus::Object> m_session;
-    std::map<std::string, std::unique_ptr<dbus::Object>> m_objects;
-    int m_transactions = 0;
-    std::string m_held;
 };
 
 class SoftwareUpdateTest : public testing::Test
@@ -174,6 +91,14 @@ protected:
         ASSERT_TRUE(mkdtemp(directory));
         m_directory = directory;
         settings = std::make_unique<Settings>(m_directory + "/services.conf");
+        m_log = m_directory + "/calls.log";
+        setenv("DOT_UPDATE", FAKE_DOT_UPDATE, 1);
+        setenv("FAKE_LOG", m_log.c_str(), 1);
+        for (const char *name : {"FAKE_RUN", "FAKE_LIST_RC", "FAKE_RUN_RC", "FAKE_WAIT"})
+            unsetenv(name);
+        // Two updates, listed out of order.
+        setenv("FAKE_LIST", "package\ttzdata\t2026f-1\ttime zone data\n"
+                            "package\topenssl\t3.5.4-2\tSecure Sockets Layer toolkit\n", 1);
     }
 
     void TearDown() override
@@ -181,16 +106,27 @@ protected:
         service.reset();
         settings.reset();
         std::filesystem::remove_all(m_directory);
+        unsetenv("DOT_UPDATE");
+        unsetenv("FAKE_LOG");
     }
 
-    void start(bool withPackageKit = true)
+    // What the service asked dot-update to do, in order.
+    std::vector<std::string> calls() const
     {
-        if (withPackageKit)
-            ASSERT_TRUE(fakes.registerPackageKit());
+        std::vector<std::string> lines;
+        std::ifstream file(m_log);
+        for (std::string line; std::getline(file, line);)
+            lines.push_back(line);
+        return lines;
+    }
+
+    void forgetCalls() { std::filesystem::remove(m_log); }
+
+    void start()
+    {
         service.reset();
         m_properties.clear();
-        service = std::make_unique<SoftwareUpdate>(dbus::Connection::session(), dbus::Connection::session(),
-                                                   *settings);
+        service = std::make_unique<SoftwareUpdate>(dbus::Connection::session(), *settings);
         service->openSettings = [this] { ++settingsOpened; };
         service->bootId = [this] { return boot; };
         ASSERT_TRUE(service->publish());
@@ -246,11 +182,9 @@ protected:
         return testsupport::waitFor(loop, [&] { return state() == expected; });
     }
 
-    bool called(const std::string &method)
+    bool calledTimes(size_t count)
     {
-        return testsupport::waitFor(loop, [&] {
-            return std::find(fakes.calls.begin(), fakes.calls.end(), method) != fakes.calls.end();
-        });
+        return testsupport::waitFor(loop, [&] { return calls().size() >= count; });
     }
 
     void settle() { testsupport::wait(loop, 150ms); }
@@ -264,6 +198,7 @@ protected:
 
 private:
     std::string m_directory;
+    std::string m_log;
     dbus::Proxy m_proxy;
     dbus::Match m_changed;
     dbus::VariantMap m_properties;
@@ -275,7 +210,8 @@ TEST_F(SoftwareUpdateTest, ASessionStartsFromTheKnownLists)
 {
     start();
     ASSERT_TRUE(settlesIn("available"));
-    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates"}));
+    EXPECT_EQ(calls(), (std::vector<std::string> {"list"}));
+    EXPECT_EQ(updateCount(), 2u);
     settle();
     EXPECT_TRUE(fakes.notices.empty());
     EXPECT_FALSE(settings->contains("SoftwareUpdate/LastCheck"));
@@ -285,11 +221,11 @@ TEST_F(SoftwareUpdateTest, ADueCheckAnnouncesTheUpdates)
 {
     start();
     ASSERT_TRUE(settlesIn("available"));
-    fakes.calls.clear();
+    forgetCalls();
 
     service->checkIfDue();
     ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
-    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"RefreshCache", "GetUpdates"}));
+    EXPECT_EQ(calls(), (std::vector<std::string> {"list --refresh"}));
     EXPECT_EQ(fakes.notices[0].summary, "Software Updates Available");
     EXPECT_EQ(fakes.notices[0].body, "2 updates are available for this computer.");
     EXPECT_EQ(fakes.notices[0].actions, (std::vector<std::string> {"default", ""}));
@@ -299,7 +235,7 @@ TEST_F(SoftwareUpdateTest, ADueCheckAnnouncesTheUpdates)
     // Not again on the same day.
     service->checkIfDue();
     settle();
-    EXPECT_EQ(fakes.calls.size(), 2u);
+    EXPECT_EQ(calls().size(), 1u);
     EXPECT_EQ(fakes.notices.size(), 1u);
 
     fakes.click(1);
@@ -313,21 +249,21 @@ TEST_F(SoftwareUpdateTest, ADayAfterTheLastCheckItChecksAgain)
     ASSERT_TRUE(settlesIn("available"));
     service->checkIfDue();
     settle();
-    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates"}));
+    EXPECT_EQ(calls(), (std::vector<std::string> {"list"}));
 
     settings->setValue("SoftwareUpdate/LastCheck", int64_t(std::time(nullptr) - 25 * 3600));
     service->checkIfDue();
     ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
-    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates", "RefreshCache", "GetUpdates"}));
+    EXPECT_EQ(calls(), (std::vector<std::string> {"list", "list --refresh"}));
 }
 
 TEST_F(SoftwareUpdateTest, AFailedBackgroundCheckStaysQuiet)
 {
-    fakes.failRefresh = true;
     start();
     ASSERT_TRUE(settlesIn("available"));
+    setenv("FAKE_LIST_RC", "1", 1);
     service->checkIfDue();
-    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.calls.size() == 2; }));
+    ASSERT_TRUE(calledTimes(2));
     settle();
     EXPECT_EQ(read("state"), "available");
     EXPECT_EQ(read("error"), "");
@@ -341,9 +277,12 @@ TEST_F(SoftwareUpdateTest, AnInstallSuggestsARestart)
 {
     start();
     ASSERT_TRUE(settlesIn("available"));
+    // The updates are gone once they are installed.
+    setenv("FAKE_LIST", "", 1);
+    setenv("FAKE_RUN", "phase\tdownloading\nprogress\t100\nphase\tinstalling\nprogress\t100\n", 1);
     ASSERT_TRUE(call("update"));
     ASSERT_TRUE(settlesIn("restart"));
-    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates", "UpdatePackages", "GetUpdates"}));
+    EXPECT_EQ(calls(), (std::vector<std::string> {"list", "apply --cancel-on-eof", "list"}));
     EXPECT_EQ(settings->stringValue("SoftwareUpdate/RestartBoot"), "boot-a");
     ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
     EXPECT_EQ(fakes.notices[0].summary, "Updates Installed");
@@ -351,12 +290,12 @@ TEST_F(SoftwareUpdateTest, AnInstallSuggestsARestart)
     EXPECT_EQ(fakes.notices[0].actions, (std::vector<std::string> {"default", ""}));
 
     ASSERT_TRUE(call("restart"));
-    ASSERT_TRUE(called("reboot"));
+    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.reboots == 1; }));
 }
 
 TEST_F(SoftwareUpdateTest, TheSuggestionLastsUntilTheNextBoot)
 {
-    fakes.updates.clear();
+    setenv("FAKE_LIST", "", 1);
     settings->setValue("SoftwareUpdate/RestartBoot", std::string("boot-a"));
     start();
     ASSERT_TRUE(settlesIn("restart"));
@@ -371,36 +310,32 @@ TEST_F(SoftwareUpdateTest, TheSuggestionLastsUntilTheNextBoot)
 
 TEST_F(SoftwareUpdateTest, SettingsStopsAnUpdate)
 {
-    fakes.holdUpdate = true;
     start();
     ASSERT_TRUE(settlesIn("available"));
+    setenv("FAKE_RUN", "phase\tdownloading\nprogress\t10\n", 1);
+    setenv("FAKE_WAIT", "1", 1);
     ASSERT_TRUE(call("update"));
     ASSERT_TRUE(settlesIn("updating"));
-    ASSERT_TRUE(called("UpdatePackages"));
+    // The first records of the update have arrived.
+    settle();
     ASSERT_TRUE(call("cancel"));
     ASSERT_TRUE(settlesIn("available"));
-    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates", "UpdatePackages", "Cancel"}));
+    EXPECT_EQ(calls(), (std::vector<std::string> {"list", "apply --cancel-on-eof"}));
     EXPECT_EQ(read("error"), "");
     EXPECT_EQ(updateCount(), 2u);
     EXPECT_FALSE(settings->contains("SoftwareUpdate/RestartBoot"));
 }
 
-TEST_F(SoftwareUpdateTest, ARestartedServiceFollowsTheRunningUpdate)
+TEST_F(SoftwareUpdateTest, AFailedUpdateIsAnErrorWithTheMessage)
 {
-    fakes.holdUpdate = true;
     start();
     ASSERT_TRUE(settlesIn("available"));
+    setenv("FAKE_RUN", "phase\tdownloading\nerror\tfailed to commit transaction\n", 1);
+    setenv("FAKE_RUN_RC", "1", 1);
     ASSERT_TRUE(call("update"));
-    ASSERT_TRUE(called("UpdatePackages"));
-
-    // The update goes on in PackageKit while the service is replaced.
-    start();
-    ASSERT_TRUE(settlesIn("updating"));
-    EXPECT_EQ(read("phase"), "downloading");
-    fakes.finishUpdate();
-    ASSERT_TRUE(settlesIn("restart"));
-    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.notices.size() == 1; }));
-    EXPECT_EQ(fakes.notices[0].summary, "Updates Installed");
+    ASSERT_TRUE(settlesIn("error"));
+    EXPECT_EQ(read("error"), "failed to commit transaction");
+    EXPECT_FALSE(settings->contains("SoftwareUpdate/RestartBoot"));
 }
 
 TEST_F(SoftwareUpdateTest, ACheckFromSettingsDoesNotNotify)
@@ -408,35 +343,23 @@ TEST_F(SoftwareUpdateTest, ACheckFromSettingsDoesNotNotify)
     start();
     ASSERT_TRUE(settlesIn("available"));
     ASSERT_TRUE(call("check"));
-    ASSERT_TRUE(testsupport::waitFor(loop, [&] { return fakes.calls.size() == 3; }));
+    ASSERT_TRUE(calledTimes(2));
     ASSERT_TRUE(settlesIn("available"));
     settle();
+    EXPECT_EQ(calls(), (std::vector<std::string> {"list", "list --refresh"}));
     EXPECT_TRUE(fakes.notices.empty());
     EXPECT_TRUE(settings->contains("SoftwareUpdate/LastCheck"));
 }
 
-TEST_F(SoftwareUpdateTest, WithoutPackageKitNothingHappens)
+TEST_F(SoftwareUpdateTest, AToolThatCannotStartIsAnErrorNotACrash)
 {
-    start(false);
-    settle();
+    setenv("DOT_UPDATE", "/nonexistent/dot-update", 1);
+    start();
+    // It fails while the service is being made, before anything can listen
+    // to it: Settings asks for the state when it opens.
+    EXPECT_EQ(read("state"), "error");
+    EXPECT_FALSE(read("error").empty());
     service->checkIfDue();
     settle();
-    EXPECT_EQ(read("state"), "unknown");
-    EXPECT_TRUE(fakes.calls.empty());
-    EXPECT_TRUE(fakes.notices.empty());
-    std::optional<dbus::Reply> reply = call("check");
-    ASSERT_TRUE(reply);
-    settle();
-    EXPECT_TRUE(fakes.calls.empty());
-}
-
-TEST_F(SoftwareUpdateTest, PackageKitInstalledLaterIsFoundOnACheck)
-{
-    start(false);
-    settle();
-    EXPECT_EQ(read("state"), "unknown");
-    ASSERT_TRUE(fakes.registerPackageKit());
-    ASSERT_TRUE(call("check"));
-    ASSERT_TRUE(settlesIn("available"));
-    EXPECT_EQ(fakes.calls, (std::vector<std::string> {"GetUpdates"}));
+    EXPECT_EQ(read("state"), "error");
 }

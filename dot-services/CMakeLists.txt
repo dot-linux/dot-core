@@ -2,7 +2,7 @@ project(dot-services)
 set(TARGET dot-services)
 
 find_package(DotToolkit REQUIRED)
-find_package(DotClients REQUIRED COMPONENTS display packagekit powerprofiles)
+find_package(DotClients REQUIRED COMPONENTS display update powerprofiles)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ServicesSystemd REQUIRED IMPORTED_TARGET libsystemd)
 pkg_check_modules(ServicesFontconfig REQUIRED IMPORTED_TARGET fontconfig)
@@ -91,7 +91,7 @@ target_compile_definitions(${TARGET} PRIVATE
 target_link_libraries(${TARGET} PRIVATE
         Dot::Toolkit
         Dot::DisplayClient
-        Dot::PackageKitClient
+        Dot::UpdateClient
         Dot::PowerProfilesClient
         dot-core-common
         dot-clipboard-backend

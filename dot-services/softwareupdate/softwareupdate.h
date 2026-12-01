@@ -15,22 +15,20 @@
 #include "base/settings.h"
 #include "base/signal.h"
 #include "base/timer.h"
-#include "dot/packagekit/updates.h"
+#include "dot/update/updates.h"
 #include "notification.h"
 
-// System updates through PackageKit, installed while the session runs:
+// System updates through dot-update, installed while the session runs:
 // checked once a day and announced when there are some, installed from
 // Settings, which reads and drives them through
 // org.dot.Services.SoftwareUpdate. After an install it suggests a
-// restart until the next boot. Without PackageKit it does nothing.
+// restart until the next boot.
 class SoftwareUpdate
 {
 public:
-    // PackageKit on `system`; the object, the notifications and the restart
-    // on `session`. `settings` keeps the time of the last check and the boot
-    // that installed updates.
-    SoftwareUpdate(dot::base::dbus::Connection *system, dot::base::dbus::Connection *session,
-                   dot::base::Settings &settings);
+    // The object, the notifications and the restart on `session`. `settings`
+    // keeps the time of the last check and the boot that installed updates.
+    SoftwareUpdate(dot::base::dbus::Connection *session, dot::base::Settings &settings);
     ~SoftwareUpdate();
 
     SoftwareUpdate(const SoftwareUpdate &) = delete;
@@ -48,7 +46,6 @@ public:
     std::function<std::string()> bootId;
 
 private:
-    void findPackageKit();
     void start();
     void updatesChanged();
     void checkFinished(bool success);
@@ -59,11 +56,9 @@ private:
     std::vector<std::tuple<std::string, std::string, std::string>> updateList() const;
     std::string stateName() const;
 
-    dot::base::dbus::Connection *m_system;
     dot::base::dbus::Connection *m_session;
     dot::base::Settings &m_settings;
-    std::unique_ptr<dot::packagekit::Availability> m_availability;
-    std::unique_ptr<dot::packagekit::Updates> m_updates;
+    std::unique_ptr<dot::update::Updates> m_updates;
     std::unique_ptr<dot::base::dbus::Object> m_object;
     Notification m_updatesNotification;
     Notification m_installedNotification;

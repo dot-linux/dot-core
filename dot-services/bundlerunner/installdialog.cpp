@@ -22,7 +22,7 @@
 namespace ui = dot::ui;
 using dot::i18n::format;
 using dot::i18n::tr;
-using dot::packagekit::Installer;
+using dot::update::Installer;
 
 static constexpr double kStopButton = 24;
 static constexpr double kStopGlyph = 16;
@@ -90,7 +90,7 @@ public:
         message->setLayoutHints({.fillWidth = true});
 
         const Page page = dialog->m_page;
-        // PackageKit's error text can run to dozens of lines: it scrolls and
+        // The package manager's error text can run to dozens of lines: it scrolls and
         // can be copied.
         if (page == Page::Failed && !dialog->m_installer.error().empty())
             addDetails(dialog->m_installer.error());

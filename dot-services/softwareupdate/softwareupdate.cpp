@@ -10,12 +10,11 @@
 
 #include "base/i18n.h"
 #include "base/process.h"
-#include "log.h"
 
 using namespace dot::base;
 using dot::i18n::tr;
 using dot::i18n::trn;
-using dot::packagekit::Updates;
+using dot::update::Updates;
 
 static constexpr const char *kPath = "/org/dot/Services/SoftwareUpdate";
 static constexpr const char *kInterface = "org.dot.Services.SoftwareUpdate";
@@ -33,10 +32,9 @@ static std::string currentBootId()
     return id;
 }
 
-SoftwareUpdate::SoftwareUpdate(dbus::Connection *system, dbus::Connection *session, Settings &settings)
+SoftwareUpdate::SoftwareUpdate(dbus::Connection *session, Settings &settings)
     : openSettings([] { Process::startDetached("dot-settings", {"-m", "softwareupdate"}); })
     , bootId(currentBootId)
-    , m_system(system)
     , m_session(session)
     , m_settings(settings)
     , m_updatesNotification(session)
@@ -47,14 +45,11 @@ SoftwareUpdate::SoftwareUpdate(dbus::Connection *system, dbus::Connection *sessi
 
     m_timer.setSingleShot(true);
     m_timer.onTimeout = [this] {
-        if (m_updates)
-            checkIfDue();
-        else
-            findPackageKit();
+        checkIfDue();
         m_timer.start(kCheckInterval);
     };
 
-    findPackageKit();
+    start();
 }
 
 SoftwareUpdate::~SoftwareUpdate() = default;
@@ -67,30 +62,19 @@ bool SoftwareUpdate::publish()
     m_object->addProperty("state", [this] { return stateName(); });
     m_object->addProperty("updates", [this] { return updateList(); });
     m_object->addProperty("phase", [this] {
-        return std::string(m_updates && m_updates->phase() == Updates::Phase::Installing ? "installing"
-                                                                                         : "downloading");
+        return std::string(m_updates->phase() == Updates::Phase::Installing ? "installing" : "downloading");
     });
-    m_object->addProperty("progress", [this] { return int32_t(m_updates ? m_updates->progress() : -1); });
-    m_object->addProperty("canCancel", [this] { return m_updates && m_updates->canCancel(); });
-    m_object->addProperty("error", [this] { return m_updates ? m_updates->error() : std::string(); });
+    m_object->addProperty("progress", [this] { return int32_t(m_updates->progress()); });
+    m_object->addProperty("canCancel", [this] { return m_updates->canCancel(); });
+    m_object->addProperty("error", [this] { return m_updates->error(); });
     m_object->addMethod("check", [this] {
-        if (!m_updates) {
-            findPackageKit();
-            return;
-        }
         if (m_updates->isBusy())
             return;
         m_backgroundCheck = false;
-        m_updates->check(true);
+        m_updates->check();
     });
-    m_object->addMethod("update", [this] {
-        if (m_updates)
-            m_updates->update(true);
-    });
-    m_object->addMethod("cancel", [this] {
-        if (m_updates)
-            m_updates->cancel();
-    });
+    m_object->addMethod("update", [this] { m_updates->update(); });
+    m_object->addMethod("cancel", [this] { m_updates->cancel(); });
     m_object->addMethod("restart", [this] {
         // The session quits the applications before it restarts, and stays
         // if one of them keeps it.
@@ -102,7 +86,7 @@ bool SoftwareUpdate::publish()
 
 void SoftwareUpdate::checkIfDue()
 {
-    if (!m_updates || m_updates->isBusy() || m_updates->isCheckingInBackground())
+    if (m_updates->isBusy() || m_updates->isCheckingInBackground())
         return;
     const int64_t lastCheck = m_settings.intValue(kLastCheckKey, 0);
     if (std::time(nullptr) - lastCheck < kCheckAge)
@@ -111,24 +95,9 @@ void SoftwareUpdate::checkIfDue()
     m_updates->checkInBackground();
 }
 
-// PackageKit can be installed while the session runs, so a missing one is
-// looked for again on every check.
-void SoftwareUpdate::findPackageKit()
-{
-    m_availability = std::make_unique<dot::packagekit::Availability>(m_system, [this](bool available) {
-        if (available && !m_updates) {
-            start();
-        } else if (!available) {
-            CF_INFO(services::log()) << "PackageKit is not available; software updates are off";
-            if (!m_timer.isActive())
-                m_timer.start(kCheckInterval);
-        }
-    });
-}
-
 void SoftwareUpdate::start()
 {
-    m_updates = std::make_unique<Updates>(m_system);
+    m_updates = std::make_unique<Updates>();
     m_subscriptions.push_back(m_updates->changed.connect([this] { updatesChanged(); }));
     m_subscriptions.push_back(m_updates->checkFinished.connect([this](bool success) { checkFinished(success); }));
     m_subscriptions.push_back(m_updates->installed.connect([this] { installed(); }));
@@ -162,9 +131,8 @@ void SoftwareUpdate::checkFinished(bool success)
 
 void SoftwareUpdate::installed()
 {
-    // PackageKit's apt backend asks for a restart only when a package left
-    // /run/reboot-required, which Debian's packages do not, so every
-    // install suggests one.
+    // An update can replace the kernel, the compositor or a library that
+    // running programs keep: every install suggests a restart.
     m_settings.setValue(kRestartBootKey, bootId());
     m_settings.sync();
     m_installedNotification.setSummary(tr("Updates Installed"));
@@ -201,16 +169,14 @@ bool SoftwareUpdate::restartSuggested() const
 std::vector<std::tuple<std::string, std::string, std::string>> SoftwareUpdate::updateList() const
 {
     std::vector<std::tuple<std::string, std::string, std::string>> list;
-    if (!m_updates)
-        return list;
-    for (const dot::packagekit::Package &package : m_updates->packages())
-        list.emplace_back(package.name(), package.version(), package.summary);
+    for (const dot::update::Package &package : m_updates->packages())
+        list.emplace_back(package.name, package.version, package.summary);
     return list;
 }
 
 std::string SoftwareUpdate::stateName() const
 {
-    switch (m_updates ? m_updates->state() : Updates::State::Unknown) {
+    switch (m_updates->state()) {
     case Updates::State::Unknown:
         return "unknown";
     case Updates::State::Checking:

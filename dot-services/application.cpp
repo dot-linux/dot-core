@@ -84,7 +84,7 @@ Application::Application()
     m_permissionManager = std::make_unique<PermissionManager>(m_session);
     m_crashManager = std::make_unique<CrashManager>([this] { return m_themeManager->systemFixedFont(); });
     m_proxyService = std::make_unique<ProxyService>(m_session);
-    m_softwareUpdate = std::make_unique<SoftwareUpdate>(m_system, m_session, m_settings);
+    m_softwareUpdate = std::make_unique<SoftwareUpdate>(m_session, m_settings);
     m_bundleRunner = std::make_unique<BundleRunner>(m_session);
 
     initTrash();

@@ -8,7 +8,7 @@
 #include <string>
 
 #include "base/signal.h"
-#include "dot/packagekit/installer.h"
+#include "dot/update/installer.h"
 
 namespace dot::ui {
 class DialogWindow;
@@ -54,7 +54,7 @@ private:
     std::unique_ptr<dot::ui::DialogWindow> m_dialog;
     Content *m_content = nullptr;
     Page m_page = Page::Ask;
-    dot::packagekit::Installer m_installer;
+    dot::update::Installer m_installer;
     dot::base::Subscription m_changed;
     dot::base::Subscription m_languageChanged;
 };
