@@ -5,8 +5,8 @@
 
 #include "base/logging.h"
 
-inline const cutefish::base::LogCategory& sessionLog()
+inline const dot::base::LogCategory& sessionLog()
 {
-    static const cutefish::base::LogCategory category("cutefish.session");
+    static const dot::base::LogCategory category("dot.session");
     return category;
 }

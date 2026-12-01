@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.dot.Locales
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/dot-locales
+User=root
+SystemdService=dot-locales.service

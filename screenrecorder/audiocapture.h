@@ -1,5 +1,5 @@
-#ifndef CUTEFISH_RECORDER_AUDIOCAPTURE_H
-#define CUTEFISH_RECORDER_AUDIOCAPTURE_H
+#ifndef DOT_RECORDER_AUDIOCAPTURE_H
+#define DOT_RECORDER_AUDIOCAPTURE_H
 
 #include <cstdint>
 #include <functional>
@@ -35,4 +35,4 @@ private:
     pw_stream *m_stream = nullptr;
 };
 
-#endif // CUTEFISH_RECORDER_AUDIOCAPTURE_H
+#endif // DOT_RECORDER_AUDIOCAPTURE_H

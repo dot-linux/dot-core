@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.dot.ApplicationsFolder
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/dot-applications-folder
+User=root
+SystemdService=dot-applications-folder.service

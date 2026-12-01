@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.dot.Privacy
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/dot-privacy
+User=root
+SystemdService=dot-privacy.service

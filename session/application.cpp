@@ -27,8 +27,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-namespace base = cutefish::base;
-namespace dbus = cutefish::base::dbus;
+namespace base = dot::base;
+namespace dbus = dot::base::dbus;
 using namespace std::chrono_literals;
 
 static std::optional<std::vector<std::string>> getSystemdEnvironment()
@@ -90,7 +90,7 @@ Application::Application(int argc, char **argv, base::EventLoop &loop)
     exportSession();
 
     base::CommandLineParser parser;
-    parser.setApplicationDescription("Cutefish Session");
+    parser.setApplicationDescription("Dot Session");
     parser.addHelpOption();
 
     parser.process(argc, argv);
@@ -111,7 +111,7 @@ Application::Application(int argc, char **argv, base::EventLoop &loop)
     importSystemdEnvironment();
     // The language the session runs in is known only now.
     base::Locale::setProcessLocale();
-    cutefish::i18n::setDomain("cutefish-core");
+    dot::i18n::setDomain("dot-core");
 
     m_startTimer.setSingleShot(true);
     m_startTimer.onTimeout = [this] {
@@ -160,20 +160,20 @@ void Application::exportSession()
     if (!bus)
         return;
 
-    m_sessionObject = std::make_unique<dbus::Object>(bus, "/Session", "org.cutefish.Session");
+    m_sessionObject = std::make_unique<dbus::Object>(bus, "/Session", "org.dot.Session");
     m_sessionObject->addMethod("logout", [this] { logout(); });
     m_sessionObject->addMethod("reboot", [this] { reboot(); });
     m_sessionObject->addMethod("powerOff", [this] { powerOff(); });
     m_sessionObject->addMethod("suspend", [this] { return suspend(); }, {{}, {"result"}});
     m_sessionObject->addMethod("startDesktopProcess", [this] { startDesktopProcess(); });
     m_sessionObject->publish();
-    bus->requestName("org.cutefish.Session");
+    bus->requestName("org.dot.Session");
     m_language = std::make_unique<base::SessionLanguage>(bus);
 }
 
 void Application::endSessionOnTerminationSignals()
 {
-    // cutefish-dm and systemd end a session with SIGTERM; dying of it would leave
+    // dot-dm and systemd end a session with SIGTERM; dying of it would leave
     // the compositor and services holding the Wayland socket against the next login.
     // A handler, unlike signalfd's blocked mask, is not inherited by child processes.
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, s_terminationSocket)
@@ -213,18 +213,18 @@ void Application::initEnvironments()
         setenv("XDG_CONFIG_DIRS", "/etc/xdg", 1);
 
     // Environment
-    setenv("DESKTOP_SESSION", "Cutefish", 1);
-    setenv("XDG_CURRENT_DESKTOP", "Cutefish", 1);
-    setenv("XDG_SESSION_DESKTOP", "Cutefish", 1);
+    setenv("DESKTOP_SESSION", "Dot", 1);
+    setenv("XDG_CURRENT_DESKTOP", "Dot", 1);
+    setenv("XDG_SESSION_DESKTOP", "Dot", 1);
 
-    // GLib's plain-text backend: cutefish-services writes the GTK appearance keys into
+    // GLib's plain-text backend: dot-services writes the GTK appearance keys into
     // ~/.config/glib-2.0/settings/keyfile, and no dconf daemon is needed.
     setenv("GSETTINGS_BACKEND", "keyfile", 1);
 
     // Qt
     if (isEmptyVariable("WAYLAND_DISPLAY"))
-        setenv("WAYLAND_DISPLAY", "cutefish-0", 1);
-    setenv("QT_QPA_PLATFORMTHEME", "cutefish", 1);
+        setenv("WAYLAND_DISPLAY", "dot-0", 1);
+    setenv("QT_QPA_PLATFORMTHEME", "dot", 1);
 
     // ref:
     // https://stackoverflow.com/questions/34399993/qml-performance-issue-when-updating-an-item-in-presence-of-many-non-overlapping
@@ -238,8 +238,8 @@ void Application::initEnvironments()
 
 void Application::initLanguage()
 {
-    cutefish::core::Environment environment = cutefish::core::processEnvironment();
-    cutefish::core::language::apply(environment);
+    dot::core::Environment environment = dot::core::processEnvironment();
+    dot::core::language::apply(environment);
     for (const auto &[name, value] : environment) {
         if (name == "LANG" || name == "LANGUAGE" || name.starts_with("LC_"))
             setenv(name.c_str(), value.c_str(), 1);
@@ -267,7 +267,7 @@ bool Application::syncDBusEnvironment()
 
 // Import systemd user environment.
 // Systemd read ~/.config/environment.d which applies to all systemd user unit.
-// But it won't work if cutefishDE is not started by systemd.
+// But it won't work if dotDE is not started by systemd.
 void Application::importSystemdEnvironment()
 {
     const auto environment = getSystemdEnvironment();
@@ -314,7 +314,7 @@ int Application::runSync(const std::string &program, const std::vector<std::stri
     p.waitForFinished(std::chrono::hours(24));
 
     if (exitCode)
-        CF_WARNING(sessionLog()) << program << cutefish::base::strings::join(args, " ") << "exited with code" << exitCode;
+        CF_WARNING(sessionLog()) << program << dot::base::strings::join(args, " ") << "exited with code" << exitCode;
 
     return exitCode;
 }

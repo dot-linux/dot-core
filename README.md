@@ -1,10 +1,10 @@
 # Core
 
-The Cutefish session, system services and their helpers.
+The Dot session, system services and their helpers.
 
 ## Dependencies
 
-cutefish-toolkit, the display client of cutefish-framework, libsystemd, ICU,
+dot-toolkit, the display client of dot-framework, libsystemd, ICU,
 Fontconfig, Wayland development libraries and wayland-protocols (>= 1.39).
 The screen recorder also needs FFmpeg, libva, libdrm, GBM and PipeWire; the
 tests need GoogleTest.
@@ -24,8 +24,8 @@ make
 sudo make install
 ```
 
-Install `cutefish-compositor` and `cutefish-filemanager` as well, then select
-`Cutefish (Wayland)` in the display manager.
+Install `dot-compositor` and `dot-filemanager` as well, then select
+`Dot (Wayland)` in the display manager.
 
 ## License
 

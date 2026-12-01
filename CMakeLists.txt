@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(PkgConfig REQUIRED)
-find_package(CutefishToolkit REQUIRED)
+find_package(DotToolkit REQUIRED)
 
 include(GNUInstallDirs)
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}")
@@ -20,8 +20,8 @@ add_subdirectory(privacy)
 add_subdirectory(session)
 add_subdirectory(screenrecorder)
 add_subdirectory(polkit-agent)
-add_subdirectory(cutefish-services)
+add_subdirectory(dot-services)
 
-cutefish_add_translations(cutefish-core SOURCES cutefish-services session
-                          DESKTOP_FILES session/cutefish-wayland.desktop)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-wayland.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/wayland-sessions/)
+dot_add_translations(dot-core SOURCES dot-services session
+                          DESKTOP_FILES session/dot-wayland.desktop)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/dot-wayland.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/wayland-sessions/)

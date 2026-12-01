@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Dot (Wayland)
+Comment=Dot desktop session
+Exec=/usr/bin/dot-wayland-session
+TryExec=/usr/bin/dot-compositor
+Type=Application
+DesktopNames=Dot;
+X-GDM-SessionRegisters=true

@@ -23,11 +23,11 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
-using cutefish::base::Point;
-using cutefish::base::Rect;
-using cutefish::base::Size;
+using dot::base::Point;
+using dot::base::Rect;
+using dot::base::Size;
 
-static const cutefish::base::LogCategory cfRecorder("cutefish.recorder");
+static const dot::base::LogCategory cfRecorder("dot.recorder");
 
 static constexpr AVRational kVideoTimeBase {1, 90000};
 // H.264 levels and the GPU encoders stop around here.

@@ -6,9 +6,9 @@
 
 int main(int argc, char* argv[])
 {
-    useOwnJournalStream("cutefish-session");
+    useOwnJournalStream("dot-session");
 
-    cutefish::base::EventLoop loop;
+    dot::base::EventLoop loop;
     Application a(argc, argv, loop);
 
     return a.exec();
